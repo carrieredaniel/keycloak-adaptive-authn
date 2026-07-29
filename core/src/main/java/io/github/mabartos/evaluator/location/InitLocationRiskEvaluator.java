@@ -18,11 +18,10 @@ package io.github.mabartos.evaluator.location;
 
 import io.github.mabartos.context.UserContexts;
 import io.github.mabartos.context.location.LocationContext;
-import io.github.mabartos.spi.level.Risk;
-import io.github.mabartos.spi.evaluator.EvaluationPhase;
+import io.github.mabartos.context.location.LocationData;
 import io.github.mabartos.spi.evaluator.AbstractRiskEvaluator;
-
-import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
+import io.github.mabartos.spi.evaluator.EvaluationPhase;
+import io.github.mabartos.spi.level.Risk;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import org.jboss.logging.Logger;
@@ -30,37 +29,109 @@ import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 
+import java.util.Locale;
+import java.util.Set;
+
+import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
+import static io.github.mabartos.spi.level.Risk.Score.MEDIUM;
 import static io.github.mabartos.spi.level.Risk.Score.NONE;
 
 /**
- * Dummy risk evaluator that initializes location data in the BEFORE_AUTHN phase.
- * This triggers location fetching and caching early in the authentication flow,
- * avoiding redundant API calls in later phases.
+ * Initializes GeoIP location information and evaluates the country.
+ *
+ * Policy:
+ * - Netherlands: NONE
+ * - Other country: MEDIUM
+ * - Unknown location or country: MEDIUM
  */
 @EvaluationPhase(BEFORE_AUTHN)
 public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
-    private static final Logger logger = Logger.getLogger(InitLocationRiskEvaluator.class);
+    private static final Logger logger =
+            Logger.getLogger(InitLocationRiskEvaluator.class);
+
+    /*
+     * Different GeoIP providers can return either a country code or a full
+     * country name. Supporting all three values prevents provider-specific
+     * behaviour.
+     */
+    private static final Set<String> TRUSTED_COUNTRIES = Set.of(
+            "NL",
+            "NETHERLANDS",
+            "NEDERLAND"
+    );
 
     private final LocationContext locationContext;
 
     public InitLocationRiskEvaluator(KeycloakSession session) {
-        this.locationContext = UserContexts.getContext(session, LocationContext.class);
+        this.locationContext =
+                UserContexts.getContext(session, LocationContext.class);
     }
 
     @Override
-    public Risk evaluate(@Nonnull RealmModel realm, @Nullable UserModel knownUser) {
-        // Trigger location data fetching and caching
-        var location = locationContext.getData(realm).orElse(null);
+    public Risk evaluate(
+            @Nonnull RealmModel realm,
+            @Nullable UserModel knownUser
+    ) {
+        LocationData location;
 
-        if (location == null) {
-            logger.trace("Could not initialize location data");
-            return Risk.invalid("Location data not available");
+        try {
+            location = locationContext.getData(realm).orElse(null);
+        } catch (RuntimeException exception) {
+            logger.warn(
+                    "GeoIP location lookup failed; returning MEDIUM risk",
+                    exception
+            );
+
+            return Risk.of(
+                    MEDIUM,
+                    "GeoIP lookup failed"
+            );
         }
 
-        logger.tracef("Location data initialized: country=%s, city=%s",
-                location.getCountry(), location.getCity());
+        if (location == null) {
+            logger.debug(
+                    "GeoIP returned no location data; returning MEDIUM risk"
+            );
 
-        // Return no risk - this is just for initialization
-        return Risk.of(NONE, "Location data initialized");
+            return Risk.of(
+                    MEDIUM,
+                    "Location data not available"
+            );
+        }
+
+        String country = normalizeCountry(location.getCountry());
+
+        logger.debugf(
+                "GeoIP result: country=%s, city=%s",
+                country,
+                location.getCity()
+        );
+
+        if (country == null) {
+            return Risk.of(
+                    MEDIUM,
+                    "Country could not be determined from IP address"
+            );
+        }
+
+        if (TRUSTED_COUNTRIES.contains(country)) {
+            return Risk.of(
+                    NONE,
+                    "Connection originates from the Netherlands"
+            );
+        }
+
+        return Risk.of(
+                MEDIUM,
+                "Connection originates outside the Netherlands: " + country
+        );
+    }
+
+    private String normalizeCountry(String country) {
+        if (country == null || country.isBlank()) {
+            return null;
+        }
+
+        return country.trim().toUpperCase(Locale.ROOT);
     }
 }

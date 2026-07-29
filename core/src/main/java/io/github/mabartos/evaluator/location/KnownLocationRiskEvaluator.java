@@ -46,7 +46,10 @@ public class KnownLocationRiskEvaluator extends AbstractRiskEvaluator {
 
         var currentLocation = locationContext.getData(realm, knownUser).orElse(null);
         if (currentLocation == null) {
-            return Risk.invalid("Cannot obtain location information");
+            return Risk.of(
+                    MEDIUM,
+                    "Cannot obtain location information"
+            );
         }
 
         logger.tracef("Current location: %s", currentLocation.toString());
@@ -62,8 +65,12 @@ public class KnownLocationRiskEvaluator extends AbstractRiskEvaluator {
     }
 
     protected Risk calculateLocationRisk(LocationData currentLocation, Set<LocationData> knownLocations) {
-        if (currentLocation.getCountry() == null) {
-            return Risk.invalid("Cannot determine country from IP address");
+        if (currentLocation.getCountry() == null
+                || currentLocation.getCountry().isBlank()) {
+            return Risk.of(
+                    MEDIUM,
+                    "Cannot determine country from IP address"
+            );
         }
 
         // Check for exact match (same city and country)
