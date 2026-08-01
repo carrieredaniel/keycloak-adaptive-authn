@@ -4,6 +4,8 @@ import io.github.mabartos.evaluator.behavior.ConcurrentSessionRiskEvaluatorFacto
 import io.github.mabartos.evaluator.browser.BrowserRiskEvaluatorFactory;
 import io.github.mabartos.evaluator.client.ClientSensitivityRiskEvaluatorFactory;
 import io.github.mabartos.context.location.KnownLocationContext;
+import io.github.mabartos.evaluator.location.InitLocationRiskEvaluator;
+import io.github.mabartos.evaluator.location.InitLocationRiskEvaluatorFactory;
 import io.github.mabartos.evaluator.location.KnownLocationRiskEvaluatorFactory;
 import io.github.mabartos.evaluator.role.DefaultUserRoleEvaluatorFactory;
 import io.github.mabartos.spi.evaluator.RiskEvaluatorFactory;
@@ -71,7 +73,19 @@ class RiskBasedPoliciesUiTabTest {
 
     @Test
     void buildConfigProperties_includesEvaluatorSpecificProperties() {
-        var factories = List.<RiskEvaluatorFactory>of(new KnownLocationRiskEvaluatorFactory());
+        var factories = List.<RiskEvaluatorFactory>of(
+                new InitLocationRiskEvaluatorFactory(),
+                new KnownLocationRiskEvaluatorFactory()
+        );
+
+        var lowRiskCountries = RiskBasedPoliciesUiTab.buildConfigProperties(List.of(), factories).stream()
+                .filter(p -> InitLocationRiskEvaluator.LOW_RISK_COUNTRIES_CONFIG.equals(p.getName()))
+                .findFirst()
+                .orElseThrow();
+
+        assertEquals("[BEFORE_AUTHN] Init location LOW-risk countries", lowRiskCountries.getLabel());
+        assertEquals(ProviderConfigProperty.STRING_TYPE, lowRiskCountries.getType());
+        assertEquals(InitLocationRiskEvaluator.DEFAULT_LOW_RISK_COUNTRIES, lowRiskCountries.getDefaultValue());
 
         var ttl = RiskBasedPoliciesUiTab.buildConfigProperties(List.of(), factories).stream()
                 .filter(p -> KnownLocationContext.TTL_DAYS_CONFIG.equals(p.getName()))

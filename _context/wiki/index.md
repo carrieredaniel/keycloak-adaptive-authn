@@ -5,6 +5,7 @@ Welcome to the Keycloak Adaptive Authentication project wiki. This wiki contains
 ## Contents
 
 - **[Project Overview](project.md)** - Learn about the project's purpose, goals, and key components
+- **[Location Risk Policy](location-risk-policy.md)** - Configure LOW-risk countries and understand Location evaluator outcomes
 - **[Working Preferences](preferences.md)** - Understand coding standards and collaboration preferences
 
 ## Quick Reference
@@ -13,4 +14,4 @@ This project provides risk-based authentication for Keycloak, with a focus on pr
 
 ---
 
-*Last updated: 2026-07-28*
+*Last updated: 2026-07-31*
