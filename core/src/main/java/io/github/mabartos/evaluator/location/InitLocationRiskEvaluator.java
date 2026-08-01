@@ -21,6 +21,7 @@ import io.github.mabartos.context.location.LocationContext;
 import io.github.mabartos.context.location.LocationData;
 import io.github.mabartos.spi.evaluator.AbstractRiskEvaluator;
 import io.github.mabartos.spi.evaluator.EvaluationPhase;
+import io.github.mabartos.spi.evaluator.RiskEvaluatorFactory;
 import io.github.mabartos.spi.level.Risk;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -28,19 +29,22 @@ import org.jboss.logging.Logger;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.utils.StringUtil;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static io.github.mabartos.spi.evaluator.RiskEvaluator.EvaluationPhase.BEFORE_AUTHN;
 import static io.github.mabartos.spi.level.Risk.Score.MEDIUM;
-import static io.github.mabartos.spi.level.Risk.Score.NONE;
+import static io.github.mabartos.spi.level.Risk.Score.SMALL;
 
 /**
  * Initializes GeoIP location information and evaluates the country.
  *
  * Policy:
- * - Netherlands: NONE
+ * - Configured LOW-risk country: SMALL (LOW risk)
  * - Other country: MEDIUM
  * - Unknown location or country: MEDIUM
  */
@@ -49,16 +53,16 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
     private static final Logger logger =
             Logger.getLogger(InitLocationRiskEvaluator.class);
 
-    /*
-     * Different GeoIP providers can return either a country code or a full
-     * country name. Supporting all three values prevents provider-specific
-     * behaviour.
-     */
-    private static final Set<String> TRUSTED_COUNTRIES = Set.of(
-            "NL",
-            "NETHERLANDS",
-            "NEDERLAND"
-    );
+    public static final String LOW_RISK_COUNTRIES_SETTING_KEY = "low-risk-countries";
+    public static final String LOW_RISK_COUNTRIES_CONFIG =
+            RiskEvaluatorFactory.getAdditionalSettingConfig(
+                    InitLocationRiskEvaluator.class,
+                    LOW_RISK_COUNTRIES_SETTING_KEY
+            );
+    public static final String DEFAULT_LOW_RISK_COUNTRIES =
+            "NL, Netherlands, Nederland";
+    private static final Set<String> DEFAULT_LOW_RISK_COUNTRY_VALUES =
+            parseLowRiskCountries(DEFAULT_LOW_RISK_COUNTRIES);
 
     private final LocationContext locationContext;
 
@@ -93,10 +97,7 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
                     "GeoIP returned no location data; returning MEDIUM risk"
             );
 
-            return Risk.of(
-                    MEDIUM,
-                    "Location data not available"
-            );
+            return calculateLocationRisk(null);
         }
 
         String country = normalizeCountry(location.getCountry());
@@ -107,6 +108,49 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
                 location.getCity()
         );
 
+        return calculateCountryRisk(country, getLowRiskCountries(realm));
+    }
+
+    static Risk calculateLocationRisk(@Nullable LocationData location) {
+        return calculateLocationRisk(location, DEFAULT_LOW_RISK_COUNTRY_VALUES);
+    }
+
+    static Risk calculateLocationRisk(
+            @Nullable LocationData location,
+            Set<String> lowRiskCountries
+    ) {
+        if (location == null) {
+            return Risk.of(
+                    MEDIUM,
+                    "Location data not available"
+            );
+        }
+
+        return calculateCountryRisk(
+                normalizeCountry(location.getCountry()),
+                lowRiskCountries
+        );
+    }
+
+    static Set<String> parseLowRiskCountries(@Nullable String configuredCountries) {
+        if (StringUtil.isBlank(configuredCountries)) {
+            return DEFAULT_LOW_RISK_COUNTRY_VALUES;
+        }
+
+        return Arrays.stream(configuredCountries.split(","))
+                .map(InitLocationRiskEvaluator::normalizeCountry)
+                .filter(StringUtil::isNotBlank)
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static Set<String> getLowRiskCountries(RealmModel realm) {
+        return parseLowRiskCountries(realm.getAttribute(LOW_RISK_COUNTRIES_CONFIG));
+    }
+
+    private static Risk calculateCountryRisk(
+            @Nullable String country,
+            Set<String> lowRiskCountries
+    ) {
         if (country == null) {
             return Risk.of(
                     MEDIUM,
@@ -114,20 +158,20 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
             );
         }
 
-        if (TRUSTED_COUNTRIES.contains(country)) {
+        if (lowRiskCountries.contains(country)) {
             return Risk.of(
-                    NONE,
-                    "Connection originates from the Netherlands"
+                    SMALL,
+                    "Connection originates from a configured LOW-risk country: " + country
             );
         }
 
         return Risk.of(
                 MEDIUM,
-                "Connection originates outside the Netherlands: " + country
+                "Country is not configured as LOW risk: " + country
         );
     }
 
-    private String normalizeCountry(String country) {
+    private static String normalizeCountry(String country) {
         if (country == null || country.isBlank()) {
             return null;
         }

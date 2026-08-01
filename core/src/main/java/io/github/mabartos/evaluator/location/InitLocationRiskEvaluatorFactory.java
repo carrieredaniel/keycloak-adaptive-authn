@@ -19,6 +19,10 @@ package io.github.mabartos.evaluator.location;
 import io.github.mabartos.spi.evaluator.RiskEvaluator;
 import io.github.mabartos.spi.evaluator.RiskEvaluatorFactory;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.provider.ProviderConfigProperty;
+import org.keycloak.provider.ProviderConfigurationBuilder;
+
+import java.util.List;
 
 public class InitLocationRiskEvaluatorFactory implements RiskEvaluatorFactory {
     public static final String PROVIDER_ID = "init-location-risk-evaluator";
@@ -41,11 +45,25 @@ public class InitLocationRiskEvaluatorFactory implements RiskEvaluatorFactory {
 
     @Override
     public String getDescription() {
-        return "Prepares GeoIP/location context for later evaluators.";
+        return "Prepares GeoIP/location context and evaluates the country.";
     }
 
     @Override
     public Class<? extends RiskEvaluator> evaluatorClass() {
         return InitLocationRiskEvaluator.class;
+    }
+
+    @Override
+    public List<ProviderConfigProperty> getAdditionalAdminConfigProperties() {
+        return ProviderConfigurationBuilder.create()
+                .property()
+                .name(InitLocationRiskEvaluator.LOW_RISK_COUNTRIES_CONFIG)
+                .label("LOW-risk countries")
+                .helpText("Comma-separated country names or codes that produce LOW risk. "
+                        + "Matching is case-insensitive; all other and unknown countries produce MEDIUM risk.")
+                .type(ProviderConfigProperty.STRING_TYPE)
+                .defaultValue(InitLocationRiskEvaluator.DEFAULT_LOW_RISK_COUNTRIES)
+                .add()
+                .build();
     }
 }
