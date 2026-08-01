@@ -60,7 +60,7 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
                     LOW_RISK_COUNTRIES_SETTING_KEY
             );
     public static final String DEFAULT_LOW_RISK_COUNTRIES =
-            "NL, Netherlands, Nederland";
+            "NL, Netherlands, The Netherlands, Nederland";
     private static final Set<String> DEFAULT_LOW_RISK_COUNTRY_VALUES =
             parseLowRiskCountries(DEFAULT_LOW_RISK_COUNTRIES);
 

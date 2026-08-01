@@ -45,12 +45,7 @@ final class IpApiCoGeoIpResolver implements GeoIpResolver {
     @Override
     public Optional<LocationData> resolve(KeycloakSession session, RealmModel realm, IPAddress ip) {
         try {
-            String path = "/" + GeoIpHttp.encodeIpForPath(ip) + "/json/";
-            URIBuilder ub = new URIBuilder(ORIGIN).setPath(path);
-            if (token != null) {
-                ub.addParameter("token", token);
-            }
-            URI uri = ub.build();
+            URI uri = buildUri(ip, token);
             return GeoIpHttp.getJsonStream(session, uri).flatMap(stream -> {
                 try {
                     return toLocationOrEmpty(JsonSerialization.readValue(stream, IpApiLocationData.class));
@@ -63,6 +58,17 @@ final class IpApiCoGeoIpResolver implements GeoIpResolver {
             log.errorf(e, "Invalid ipapi.co URI");
             return Optional.empty();
         }
+    }
+
+    static URI buildUri(IPAddress ip, @Nullable String token) throws URISyntaxException {
+        // The IP is already percent-encoded. Passing it through URIBuilder.setPath() would encode '%' again,
+        // producing %253A for IPv6 and causing the provider to receive an invalid address.
+        URIBuilder uriBuilder = new URIBuilder(
+                URI.create(ORIGIN + "/" + GeoIpHttp.encodeIpForPath(ip) + "/json/"));
+        if (token != null && !token.isBlank()) {
+            uriBuilder.addParameter("token", token.trim());
+        }
+        return uriBuilder.build();
     }
 
     static Optional<LocationData> toLocationOrEmpty(IpApiLocationData data) {

@@ -1,14 +1,32 @@
 package io.github.mabartos.context.location;
 
+import io.github.mabartos.context.ip.IPAddress;
 import org.junit.jupiter.api.Test;
 import org.keycloak.util.JsonSerialization;
 
+import java.net.URI;
 import java.util.Optional;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 
 class IpApiCoGeoIpResolverTest {
+
+    @Test
+    void buildUri_encodesIpv6ExactlyOnce() throws Exception {
+        URI uri = IpApiCoGeoIpResolver.buildUri(IPAddress.parse("2001:db8::1"), null);
+
+        assertThat(uri.toASCIIString(), is(
+                "https://ipapi.co/2001%3Adb8%3A0%3A0%3A0%3A0%3A0%3A1/json/"));
+    }
+
+    @Test
+    void buildUri_preservesIpv6EncodingWhenAddingToken() throws Exception {
+        URI uri = IpApiCoGeoIpResolver.buildUri(IPAddress.parse("2001:db8::1"), " secret token ");
+
+        assertThat(uri.toASCIIString(), is(
+                "https://ipapi.co/2001%3Adb8%3A0%3A0%3A0%3A0%3A0%3A1/json/?token=secret+token"));
+    }
 
     @Test
     void toLocationOrEmpty_returnsDataWhenCountryNamePresent() throws Exception {

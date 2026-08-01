@@ -79,8 +79,9 @@ public class TypicalAccessTimeContext extends AbstractUserContext<TypicalAccessT
 
         int loginCount = loginOnlyEvents.size();
 
-        // Load or bootstrap the profile from HISTORICAL data only
-        // The current login is NOT included yet (will be persisted after successful auth)
+        // Load or bootstrap the profile from HISTORICAL data only. Risk evaluation must remain read-only:
+        // persisting here can cause Hibernate to flush USER_ATTRIBUTE while another evaluator queries the
+        // same Keycloak session. The current login is added and persisted once in onSuccessfulLogin().
         CircularEwmaProfile profile = loadOrBootstrapProfile(user, loginOnlyEvents);
 
         return Optional.of(new TypicalAccessTimeData(profile, loginCount));
@@ -95,7 +96,10 @@ public class TypicalAccessTimeContext extends AbstractUserContext<TypicalAccessT
                 .atZone(ZoneId.systemDefault())
                 .getHour();
 
-        CircularEwmaProfile profile = loadProfileFromAttributes(user)
+        CircularEwmaProfile profile = getData(realm, user)
+                .map(TypicalAccessTimeData::getProfile)
+                .map(TypicalAccessTimeContext::copyProfile)
+                .or(() -> loadProfileFromAttributes(user).map(TypicalAccessTimeContext::copyProfile))
                 .orElseGet(() -> new CircularEwmaProfile(ALPHA));
 
         profile.update(currentHour);
@@ -117,10 +121,16 @@ public class TypicalAccessTimeContext extends AbstractUserContext<TypicalAccessT
                 profile.update(hour);
             }
 
-            // Save bootstrapped profile
-            saveProfile(user, profile);
             return profile;
         });
+    }
+
+    static CircularEwmaProfile copyProfile(CircularEwmaProfile profile) {
+        return new CircularEwmaProfile(
+                profile.getAlpha(),
+                profile.getMeanSin(),
+                profile.getMeanCos()
+        );
     }
 
     /**

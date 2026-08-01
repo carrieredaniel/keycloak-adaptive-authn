@@ -20,17 +20,20 @@ Configure the evaluator under **Realm settings → Risk-based policies → Init 
 - Realm attribute: `adaptive-evaluator-low-risk-countries-InitLocationRiskEvaluator`
 - Format: comma-separated country names or codes
 - Matching: case-insensitive; surrounding whitespace is ignored
-- Default: `NL, Netherlands, Nederland`
+- Default: `NL, Netherlands, The Netherlands, Nederland`
 - Blank or missing realm attribute: the default is used
 
 Use values returned by the configured GeoIP provider. The built-in providers normally return full English country names, so a configuration might look like:
 
 ```text
-Netherlands, Belgium, Germany
+Netherlands, The Netherlands, Belgium, Germany
 ```
+
+`ipapi.co` can return `THE NETHERLANDS`; matching is case-insensitive, so the default
+`The Netherlands` entry covers that provider value.
 
 All countries not listed here remain `MEDIUM`; there is no separate list of MEDIUM-risk countries.
 
 ---
 
-*Last updated: 2026-07-31*
+*Last updated: 2026-08-01*

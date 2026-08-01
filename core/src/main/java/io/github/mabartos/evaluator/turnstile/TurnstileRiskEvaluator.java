@@ -2,6 +2,7 @@ package io.github.mabartos.evaluator.turnstile;
 
 import io.github.mabartos.spi.evaluator.DeviceRiskEvaluator;
 import io.github.mabartos.spi.evaluator.EvaluationPhase;
+import io.github.mabartos.spi.engine.RiskEngine;
 import io.github.mabartos.spi.level.Risk;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -170,7 +171,23 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
         }
 
         context.getAuthenticationSession().setAuthNote(CAPTCHA_TOKEN_KEY, receivedCaptcha);
+        reevaluateBeforeAuthnRisk(context);
         context.success();
+    }
+
+    private void reevaluateBeforeAuthnRisk(AuthenticationFlowContext context) {
+        RiskEngine riskEngine = session.getProvider(RiskEngine.class);
+        if (riskEngine == null) {
+            logger.error("Cannot reevaluate risk after receiving a Turnstile token: RiskEngine not found");
+            return;
+        }
+
+        /*
+         * The authentication flow may already have evaluated BEFORE_AUTHN before
+         * displaying this challenge. Re-evaluate after storing the token so the
+         * Turnstile result replaces that earlier token-less score.
+         */
+        riskEngine.evaluateRisk(BEFORE_AUTHN, context.getRealm(), null);
     }
 
     @Override

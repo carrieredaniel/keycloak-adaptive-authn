@@ -60,13 +60,7 @@ final class IpApiComGeoIpResolver implements GeoIpResolver {
                     ip);
         }
         try {
-            String origin = apiKey != null ? PRO_ORIGIN : FREE_ORIGIN;
-            String path = "/json/" + GeoIpHttp.encodeIpForPath(ip);
-            URIBuilder ub = new URIBuilder(origin).setPath(path);
-            if (apiKey != null) {
-                ub.addParameter("key", apiKey);
-            }
-            URI uri = ub.build();
+            URI uri = buildUri(ip, apiKey);
             return GeoIpHttp.getJsonStream(session, uri).map(stream -> {
                 try {
                     return JsonSerialization.readValue(stream, IpApiComLocationData.class);
@@ -79,6 +73,17 @@ final class IpApiComGeoIpResolver implements GeoIpResolver {
             log.errorf(e, "Invalid ip-api.com URI (origin=%s)", apiKey != null ? PRO_ORIGIN : FREE_ORIGIN);
             return Optional.empty();
         }
+    }
+
+    static URI buildUri(IPAddress ip, @Nullable String apiKey) throws URISyntaxException {
+        String origin = apiKey != null && !apiKey.isBlank() ? PRO_ORIGIN : FREE_ORIGIN;
+        // Preserve the already encoded IPv6 path segment; setPath() would turn %3A into %253A.
+        URIBuilder uriBuilder = new URIBuilder(
+                URI.create(origin + "/json/" + GeoIpHttp.encodeIpForPath(ip)));
+        if (apiKey != null && !apiKey.isBlank()) {
+            uriBuilder.addParameter("key", apiKey.trim());
+        }
+        return uriBuilder.build();
     }
 
     static Optional<LocationData> toLocationOrEmpty(IpApiComLocationData data) {

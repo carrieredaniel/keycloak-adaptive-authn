@@ -138,6 +138,7 @@ public class CircularEwmaProfileTest {
         assertThat(profile2.getDeviation(15), closeTo(profile1.getDeviation(15), 0.001));
     }
 
+
     @Test
     public void testAlphaEffect() {
         // High alpha (0.8) - quick adaptation to new data

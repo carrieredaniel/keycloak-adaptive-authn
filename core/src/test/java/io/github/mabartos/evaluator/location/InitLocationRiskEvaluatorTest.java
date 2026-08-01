@@ -29,7 +29,13 @@ class InitLocationRiskEvaluatorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"NL", "Netherlands", "Nederland", " netherlands "})
+    @ValueSource(strings = {
+            "NL",
+            "Netherlands",
+            "The Netherlands",
+            "Nederland",
+            " netherlands "
+    })
     void defaultLowRiskCountriesReturnLowRisk(String country) {
         var risk = InitLocationRiskEvaluator.calculateLocationRisk(
                 new SimpleLocationData(country, "Amsterdam")
