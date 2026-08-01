@@ -16,6 +16,9 @@
  */
 package io.github.mabartos.level;
 
+import io.github.mabartos.context.UserContexts;
+import io.github.mabartos.context.location.LocationContext;
+import io.github.mabartos.evaluator.location.InitLocationRiskEvaluator;
 import io.github.mabartos.spi.engine.RiskEngine;
 import io.github.mabartos.spi.engine.RiskScoreAlgorithm;
 import io.github.mabartos.spi.engine.StoredRiskProvider;
@@ -34,6 +37,8 @@ import org.keycloak.utils.StringUtil;
 
 import java.util.List;
 import java.util.Optional;
+
+import static io.github.mabartos.evaluator.location.InitLocationRiskEvaluator.CountryClassification.FOREIGN;
 
 /**
  * Condition for checking the evaluated overall risk score.
@@ -85,19 +90,50 @@ public class RiskLevelCondition implements ConditionalAuthenticator {
 
             var overallRisk = algorithm.getOverallRisk();
             boolean matches;
+            String evaluatedLevel;
+            String rawEvaluatedLevel;
 
             if (overallRisk == null || !overallRisk.isValid()) {
                 var fallbackLevel = getFallbackLevel(context.getRealm(), riskLevels);
                 logger.warnf("Risk evaluation failed or returned invalid result. Using fallback risk level: %s", fallbackLevel);
-                matches = level.name().equals(fallbackLevel);
+                evaluatedLevel = fallbackLevel;
+                rawEvaluatedLevel = fallbackLevel;
             } else {
-                matches = level.matchesRisk(overallRisk.getScore());
+                evaluatedLevel = riskLevels.stream()
+                        .filter(candidate -> candidate.matchesRisk(overallRisk.getScore()))
+                        .map(RiskLevel::name)
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalStateException(
+                                "Overall risk does not match a configured risk level: " + overallRisk.getScore()));
+                rawEvaluatedLevel = evaluatedLevel;
+
+                if (!isAdvanced && isForeignCountry(context)) {
+                    String shiftedLevel = shiftSimpleLevelForForeignCountry(evaluatedLevel);
+                    logger.debugf(
+                            "Applying foreign-country simple risk shift: raw=%s, effective=%s",
+                            evaluatedLevel,
+                            shiftedLevel
+                    );
+                    evaluatedLevel = shiftedLevel;
+                }
             }
+
+            matches = level.name().equals(evaluatedLevel);
 
             if (matches) {
                 logger.debugf("Using %s risk levels from algorithm: %s", description, algorithm.getClass().getSimpleName());
                 if (overallRisk != null && overallRisk.isValid()) {
-                    logger.debugf("Risk Level Condition (%s) matches the evaluated level: %f < %f <= %f", level.name(), level.lowestRiskValue(), overallRisk.getScore(), level.highestRiskValue());
+                    if (!rawEvaluatedLevel.equals(evaluatedLevel)) {
+                        logger.debugf(
+                                "Risk Level Condition (%s) matches foreign-country policy: raw=%s, effective=%s, overallRisk=%f",
+                                level.name(),
+                                rawEvaluatedLevel,
+                                evaluatedLevel,
+                                overallRisk.getScore()
+                        );
+                    } else {
+                        logger.debugf("Risk Level Condition (%s) matches the evaluated level: %f < %f <= %f", level.name(), level.lowestRiskValue(), overallRisk.getScore(), level.highestRiskValue());
+                    }
                 }
                 return true;
             } else {
@@ -109,6 +145,26 @@ public class RiskLevelCondition implements ConditionalAuthenticator {
             }
         }
         return false;
+    }
+
+    private boolean isForeignCountry(AuthenticationFlowContext context) {
+        try {
+            var location = UserContexts.getContext(context.getSession(), LocationContext.class)
+                    .getData(context.getRealm())
+                    .orElse(null);
+            return InitLocationRiskEvaluator.classifyLocation(context.getRealm(), location) == FOREIGN;
+        } catch (RuntimeException exception) {
+            logger.warn("Could not classify country for simple risk-level shift; retaining calculated level", exception);
+            return false;
+        }
+    }
+
+    static String shiftSimpleLevelForForeignCountry(String level) {
+        return switch (level) {
+            case SimpleRiskLevels.LOW -> SimpleRiskLevels.MEDIUM;
+            case SimpleRiskLevels.MEDIUM, SimpleRiskLevels.HIGH -> SimpleRiskLevels.HIGH;
+            default -> throw new IllegalArgumentException("Unknown simple risk level: " + level);
+        };
     }
 
     private String getFallbackLevel(RealmModel realm, List<RiskLevel> riskLevels) {

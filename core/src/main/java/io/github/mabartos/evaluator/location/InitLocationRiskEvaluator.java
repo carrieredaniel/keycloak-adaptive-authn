@@ -44,8 +44,9 @@ import static io.github.mabartos.spi.level.Risk.Score.SMALL;
  * Initializes GeoIP location information and evaluates the country.
  *
  * Policy:
- * - Configured LOW-risk country: SMALL (LOW risk)
- * - Other country: MEDIUM
+ * - Any known country: SMALL baseline evidence
+ * - A country outside the configured LOW-risk list is shifted one simple risk
+ *   level by the simple risk-level condition
  * - Unknown location or country: MEDIUM
  */
 @EvaluationPhase(BEFORE_AUTHN)
@@ -65,6 +66,12 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
             parseLowRiskCountries(DEFAULT_LOW_RISK_COUNTRIES);
 
     private final LocationContext locationContext;
+
+    public enum CountryClassification {
+        CONFIGURED_LOW_RISK,
+        FOREIGN,
+        UNKNOWN
+    }
 
     public InitLocationRiskEvaluator(KeycloakSession session) {
         this.locationContext =
@@ -151,24 +158,40 @@ public class InitLocationRiskEvaluator extends AbstractRiskEvaluator {
             @Nullable String country,
             Set<String> lowRiskCountries
     ) {
-        if (country == null) {
-            return Risk.of(
+        return switch (classifyCountry(country, lowRiskCountries)) {
+            case UNKNOWN -> Risk.of(
                     MEDIUM,
                     "Country could not be determined from IP address"
             );
-        }
-
-        if (lowRiskCountries.contains(country)) {
-            return Risk.of(
+            case CONFIGURED_LOW_RISK -> Risk.of(
                     SMALL,
                     "Connection originates from a configured LOW-risk country: " + country
             );
-        }
+            case FOREIGN -> Risk.of(
+                    SMALL,
+                    "Foreign country uses neutral country evidence; simple risk level will be shifted: " + country
+            );
+        };
+    }
 
-        return Risk.of(
-                MEDIUM,
-                "Country is not configured as LOW risk: " + country
-        );
+    public static CountryClassification classifyLocation(
+            RealmModel realm,
+            @Nullable LocationData location
+    ) {
+        String country = location == null ? null : normalizeCountry(location.getCountry());
+        return classifyCountry(country, getLowRiskCountries(realm));
+    }
+
+    static CountryClassification classifyCountry(
+            @Nullable String country,
+            Set<String> lowRiskCountries
+    ) {
+        if (country == null) {
+            return CountryClassification.UNKNOWN;
+        }
+        return lowRiskCountries.contains(country)
+                ? CountryClassification.CONFIGURED_LOW_RISK
+                : CountryClassification.FOREIGN;
     }
 
     private static String normalizeCountry(String country) {

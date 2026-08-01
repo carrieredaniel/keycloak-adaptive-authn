@@ -46,12 +46,27 @@ class InitLocationRiskEvaluatorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"BE", "Belgium", "DE", "Germany"})
-    void otherCountriesReturnMediumRisk(String country) {
+    void otherKnownCountriesUseSameBaselineEvidence(String country) {
         var risk = InitLocationRiskEvaluator.calculateLocationRisk(
                 new SimpleLocationData(country, null)
         );
 
-        assertThat(risk.getScore(), is(MEDIUM));
+        assertThat(risk.getScore(), is(SMALL));
+    }
+
+    @Test
+    void otherKnownCountryIsClassifiedAsForeign() {
+        var classification = InitLocationRiskEvaluator.classifyCountry(
+                "BELGIUM",
+                InitLocationRiskEvaluator.parseLowRiskCountries(
+                        InitLocationRiskEvaluator.DEFAULT_LOW_RISK_COUNTRIES
+                )
+        );
+
+        assertThat(
+                classification,
+                is(InitLocationRiskEvaluator.CountryClassification.FOREIGN)
+        );
     }
 
     @Test
