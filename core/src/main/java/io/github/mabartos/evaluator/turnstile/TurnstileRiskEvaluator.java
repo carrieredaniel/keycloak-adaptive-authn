@@ -24,6 +24,7 @@ import org.keycloak.connections.httpclient.HttpClientProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.util.JsonSerialization;
 import org.keycloak.utils.StringUtil;
 
@@ -49,6 +50,15 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
     protected static final String CAPTCHA_TOKEN_KEY = "adaptive-turnstile-token";
     protected static final String TURNSTILE_RESPONSE = "cf-turnstile-response";
 
+    // The Authenticator step (authenticate()/action()) and the RiskEvaluator step (evaluate()) run as
+    // separate provider instances - session.getProvider(Authenticator.class, id) and
+    // session.getProvider(RiskEvaluator.class, id) are cached independently, so mutating instance fields
+    // in one is never visible to the other. The values actually used to render/collect the widget are
+    // persisted here so evaluate() verifies against the same secret/hostname/action, not the env defaults.
+    protected static final String SECRET_KEY_NOTE = "adaptive-turnstile-secret-key";
+    protected static final String EXPECTED_HOSTNAME_NOTE = "adaptive-turnstile-expected-hostname";
+    protected static final String EXPECTED_ACTION_NOTE = "adaptive-turnstile-expected-action";
+
     private final KeycloakSession session;
     private final CloseableHttpClient httpClient;
 
@@ -68,10 +78,6 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
 
     @Override
     public Risk evaluate(@Nonnull RealmModel realm) {
-        if (!configIsValid()) {
-            return Risk.invalid("Turnstile configuration is not valid");
-        }
-
         var authenticationSession = session.getContext().getAuthenticationSession();
         if (authenticationSession == null) {
             return Risk.invalid("Cannot find authentication session");
@@ -82,7 +88,15 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
             return Risk.invalid("Cannot find stored Turnstile token");
         }
 
-        try (CloseableHttpResponse response = httpClient.execute(buildVerificationRequest(token))) {
+        String secretKey = noteOrDefault(authenticationSession, SECRET_KEY_NOTE, turnstileSecretKey);
+        String hostname = noteOrDefault(authenticationSession, EXPECTED_HOSTNAME_NOTE, expectedHostname);
+        String action = noteOrDefault(authenticationSession, EXPECTED_ACTION_NOTE, expectedAction);
+
+        if (StringUtil.isBlank(secretKey)) {
+            return Risk.invalid("Turnstile configuration is not valid");
+        }
+
+        try (CloseableHttpResponse response = httpClient.execute(buildVerificationRequest(token, secretKey))) {
             int statusCode = response.getStatusLine().getStatusCode();
             if (statusCode != HttpStatus.SC_OK) {
                 logger.warnf("Turnstile Siteverify returned HTTP %d: %s",
@@ -104,11 +118,16 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
                     verification.errorCodes
             );
 
-            return assessVerification(verification, expectedHostname, expectedAction);
+            return assessVerification(verification, hostname, action);
         } catch (Exception exception) {
             logger.error("Cannot evaluate Cloudflare Turnstile", exception);
             return Risk.invalid("Cannot evaluate Cloudflare Turnstile");
         }
+    }
+
+    private static String noteOrDefault(AuthenticationSessionModel authenticationSession, String note, String defaultValue) {
+        String value = authenticationSession.getAuthNote(note);
+        return StringUtil.isNotBlank(value) ? value : defaultValue;
     }
 
     static Risk assessVerification(
@@ -152,6 +171,8 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
 
     @Override
     public void action(AuthenticationFlowContext context) {
+        setAuthenticatorConfig(context);
+
         MultivaluedMap<String, String> formData =
                 context.getHttpRequest().getDecodedFormParameters();
         String receivedCaptcha = formData.getFirst(TURNSTILE_RESPONSE);
@@ -210,26 +231,31 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
     }
 
     protected void setAuthenticatorConfig(AuthenticationFlowContext context) {
-        if (context.getAuthenticatorConfig() == null
-                || context.getAuthenticatorConfig().getConfig() == null) {
-            return;
+        if (context.getAuthenticatorConfig() != null
+                && context.getAuthenticatorConfig().getConfig() != null) {
+            Map<String, String> config = context.getAuthenticatorConfig().getConfig();
+            turnstileSiteKey = valueOrCurrent(config.get(SITE_KEY_CONSOLE), turnstileSiteKey);
+            turnstileSecretKey = valueOrCurrent(config.get(SECRET_KEY_CONSOLE), turnstileSecretKey);
+            expectedHostname = valueOrCurrent(config.get(EXPECTED_HOSTNAME_CONSOLE), expectedHostname);
+            expectedAction = valueOrCurrent(config.get(EXPECTED_ACTION_CONSOLE), expectedAction);
         }
 
-        Map<String, String> config = context.getAuthenticatorConfig().getConfig();
-        turnstileSiteKey = valueOrCurrent(config.get(SITE_KEY_CONSOLE), turnstileSiteKey);
-        turnstileSecretKey = valueOrCurrent(config.get(SECRET_KEY_CONSOLE), turnstileSecretKey);
-        expectedHostname = valueOrCurrent(config.get(EXPECTED_HOSTNAME_CONSOLE), expectedHostname);
-        expectedAction = valueOrCurrent(config.get(EXPECTED_ACTION_CONSOLE), expectedAction);
+        // Persist the effective values so evaluate() - running as a separately cached RiskEvaluator
+        // instance - verifies against exactly what this execution rendered/accepted.
+        AuthenticationSessionModel authenticationSession = context.getAuthenticationSession();
+        authenticationSession.setAuthNote(SECRET_KEY_NOTE, turnstileSecretKey);
+        authenticationSession.setAuthNote(EXPECTED_HOSTNAME_NOTE, expectedHostname);
+        authenticationSession.setAuthNote(EXPECTED_ACTION_NOTE, expectedAction);
     }
 
     private static String valueOrCurrent(String configuredValue, String currentValue) {
         return StringUtil.isNotBlank(configuredValue) ? configuredValue : currentValue;
     }
 
-    protected HttpPost buildVerificationRequest(String token) {
+    protected HttpPost buildVerificationRequest(String token, String secretKey) {
         HttpPost request = new HttpPost(SITEVERIFY_URL);
         List<NameValuePair> parameters = new ArrayList<>();
-        parameters.add(new BasicNameValuePair("secret", turnstileSecretKey));
+        parameters.add(new BasicNameValuePair("secret", secretKey));
         parameters.add(new BasicNameValuePair("response", token));
 
         String remoteAddress = session.getContext().getConnection().getRemoteAddr();
@@ -242,6 +268,7 @@ public class TurnstileRiskEvaluator extends DeviceRiskEvaluator implements Authe
         return request;
     }
 
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public static class TurnstileVerificationResponse {
         public boolean success;
         public String hostname;

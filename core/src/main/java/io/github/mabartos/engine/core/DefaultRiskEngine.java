@@ -31,7 +31,9 @@ import org.keycloak.models.utils.KeycloakModelUtils;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.mabartos.engine.core.DefaultRiskEngineFactory.DEFAULT_EVALUATOR_RETRIES;
 import static io.github.mabartos.engine.core.DefaultRiskEngineFactory.DEFAULT_EVALUATOR_TIMEOUT;
@@ -106,6 +108,7 @@ public class DefaultRiskEngine extends AbstractRiskEngine {
                 .forEach(f -> f.initData(realm, knownUser));
 
         var results = new EvaluatorResults();
+        var evaluatorCount = getRiskEvaluators(phase, realm).size();
 
         var evaluators = Multi.createFrom()
                 .items(getRiskEvaluators(phase, realm))
@@ -116,6 +119,14 @@ public class DefaultRiskEngine extends AbstractRiskEngine {
 
         // Evaluate factors with no user in a different worker thread, otherwise in the main thread
         evaluators = phase.requiresKnownUser ? evaluators : evaluators.runSubscriptionOn(exec);
+
+        // evaluateRisk() has a synchronous return-type contract (callers such as a mid-flow
+        // re-evaluation after a challenge response expect the returned/stored risk to already
+        // reflect this run), but the pipeline below runs asynchronously - items() run sequentially,
+        // but subscription for BEFORE_AUTHN is moved to the "risk-engine" executor. This latch blocks
+        // the caller until this.risk has actually been written (or the bound below is hit), instead of
+        // returning the pre-evaluation value while the pipeline is still in flight.
+        var completed = new CountDownLatch(1);
 
         evaluators.subscribe().with(e -> KeycloakModelUtils.runJobInTransaction(session.getKeycloakSessionFactory(), session.getContext(), s -> {
             tracingProvider.trace(RiskEngine.class, "evaluateAll", span -> {
@@ -131,36 +142,65 @@ public class DefaultRiskEngine extends AbstractRiskEngine {
                         .asSet();
 
                 evaluatedRisks.subscribe().with(risks -> {
-                    var algorithm = getRiskScoreAlgorithm(realm);
-                    this.risk = algorithm.evaluateRisk(risks, phase, realm, knownUser);
-                    ResultRisk overallRisk = null;
+                    try {
+                        var algorithm = getRiskScoreAlgorithm(realm);
+                        this.risk = algorithm.evaluateRisk(risks, phase, realm, knownUser);
+                        ResultRisk overallRisk = null;
 
-                    if (risk.isValid()) {
-                        logger.debugf("The phase risk score is %f - (evaluation phase: %s, algorithm: %s)", risk.getScore(), phase, algorithm.getClass().getSimpleName());
+                        if (risk.isValid()) {
+                            logger.debugf("The phase risk score is %f - (evaluation phase: %s, algorithm: %s)", risk.getScore(), phase, algorithm.getClass().getSimpleName());
 
-                        if (span.isRecording()) {
-                            span.setAttribute("keycloak.risk.engine.phase.score", risk.getScore());
-                            span.setAttribute("keycloak.risk.engine.phase", phase.name());
+                            if (span.isRecording()) {
+                                span.setAttribute("keycloak.risk.engine.phase.score", risk.getScore());
+                                span.setAttribute("keycloak.risk.engine.phase", phase.name());
+                            }
+
                         }
 
-                    }
-
-                    if (phase == RiskEvaluator.EvaluationPhase.USER_KNOWN) {
-                        overallRisk = algorithm.getOverallRisk();
-                        logger.debugf("The overall risk score is '%f' (algorithm: %s)", overallRisk.getScore(), algorithm.getClass().getSimpleName());
-                        if (span.isRecording()) {
-                            span.setAttribute("keycloak.risk.engine.overall", overallRisk.getScore());
+                        if (phase == RiskEvaluator.EvaluationPhase.USER_KNOWN) {
+                            overallRisk = algorithm.getOverallRisk();
+                            logger.debugf("The overall risk score is '%f' (algorithm: %s)", overallRisk.getScore(), algorithm.getClass().getSimpleName());
+                            if (span.isRecording()) {
+                                span.setAttribute("keycloak.risk.engine.overall", overallRisk.getScore());
+                            }
                         }
+
+                        storePhaseRiskAndAudit(phase, realm, knownUser, risk, overallRisk, algorithm, results);
+
+                        results.logAll();
+                    } finally {
+                        completed.countDown();
                     }
-
-                    storePhaseRiskAndAudit(phase, realm, knownUser, risk, overallRisk, algorithm, results);
-
-                    results.logAll();
+                }, failure -> {
+                    logger.error("Risk evaluator aggregation failed", failure);
+                    completed.countDown();
                 });
             });
-        }), failure -> logger.error(failure.getCause()));
-        //probably not a good option
+        }), failure -> {
+            logger.error(failure.getCause());
+            completed.countDown();
+        });
+
+        awaitPipelineCompletion(completed, timeout, evaluatorCount, phase);
         return risk;
+    }
+
+    /**
+     * Bounds the wait by the same per-evaluator timeout used inside the pipeline (evaluators run
+     * sequentially), plus a fixed margin for transaction/tracing/storage overhead. If this bound is
+     * ever hit, something outside that per-evaluator contract hung, and the pre-evaluation risk is
+     * returned - the same fallback behaviour this replaces, just no longer the common case.
+     */
+    private void awaitPipelineCompletion(CountDownLatch completed, Duration perEvaluatorTimeout, int evaluatorCount, RiskEvaluator.EvaluationPhase phase) {
+        var bound = perEvaluatorTimeout.multipliedBy(Math.max(evaluatorCount, 1) + 2L);
+        try {
+            if (!completed.await(bound.toMillis(), TimeUnit.MILLISECONDS)) {
+                logger.warnf("Risk evaluation for phase %s did not complete within %d ms; returning the last known risk", phase.name(), bound.toMillis());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            logger.warnf("Interrupted while waiting for risk evaluation for phase %s", phase.name());
+        }
     }
 
     protected Uni<RiskEvaluator> processEvaluator(RiskEvaluator evaluator, @Nonnull RealmModel realm, @Nullable UserModel knownUser, boolean requiresUser, ExecutorService thread, int retries, Duration timeout, EvaluatorResults results) {
