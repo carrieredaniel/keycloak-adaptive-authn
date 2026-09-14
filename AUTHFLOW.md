@@ -54,12 +54,15 @@ docker exec -it keycloak /opt/keycloak/bin/kcadm.sh \
 
 kc create authentication/flows -r "$REALM" -s alias="$TOP" -s providerId=basic-flow -s topLevel=true -s builtIn=false
 
-ID=$(addexec "$TOP" auth-cookie);                          setp "$ID" ALTERNATIVE 10 "$TOP"
-ID=$(addexec "$TOP" identity-provider-redirector);         setp "$ID" ALTERNATIVE 20 "$TOP"
-ID=$(addexec "$TOP" webauthn-authenticator-passwordless);  setp "$ID" ALTERNATIVE 30 "$TOP"
+LM='Login Methods'
+ID=$(addsub "$TOP" "$LM");  setp "$ID" REQUIRED 10 "$TOP"
+
+ID=$(addexec "$LM" auth-cookie);                          setp "$ID" ALTERNATIVE 10 "$LM"
+ID=$(addexec "$LM" identity-provider-redirector);         setp "$ID" ALTERNATIVE 20 "$LM"
+ID=$(addexec "$LM" webauthn-authenticator-passwordless);  setp "$ID" ALTERNATIVE 30 "$LM"
 
 AL='Adaptive Login'
-ID=$(addsub "$TOP" "$AL");                                 setp "$ID" ALTERNATIVE 40 "$TOP"
+ID=$(addsub "$LM" "$AL");                                 setp "$ID" ALTERNATIVE 40 "$LM"
 
 
 ## Phase 2 — Adaptive Login: risk + password, then the subflows
