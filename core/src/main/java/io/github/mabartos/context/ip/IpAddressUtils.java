@@ -23,6 +23,9 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.representations.account.DeviceRepresentation;
 import org.keycloak.utils.StringUtil;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -89,5 +92,139 @@ public class IpAddressUtils {
                 .flatMap(Collection::stream)
                 .findFirst()
                 .map(f -> parseForwardedHeader(f, pattern));
+    }
+    private static final int IPV6_PREFIX_BYTES = 8;
+
+    /**
+     * Parse a literal IPv4 or IPv6 address without DNS lookups.
+     *
+     * IPv4-mapped IPv6 addresses are normalized to IPv4.
+     */
+    public static byte[] parseLiteralAddress(String ip) {
+        if (ip == null || ip.isBlank()) {
+            return null;
+        }
+
+        String address = ip.trim();
+
+        // IPv6 literal
+        if (address.contains(":")) {
+            if (!address.matches("[0-9a-fA-F:.]+")) {
+                return null;
+            }
+
+            try {
+                return InetAddress.getByName(address).getAddress();
+            } catch (UnknownHostException e) {
+                return null;
+            }
+        }
+
+        // IPv4 literal
+        String[] parts = address.split("\\.", -1);
+
+        if (parts.length != 4) {
+            return null;
+        }
+
+        byte[] result = new byte[4];
+
+        for (int i = 0; i < parts.length; i++) {
+            if (!parts[i].matches("[0-9]{1,3}")) {
+                return null;
+            }
+
+            int value = Integer.parseInt(parts[i]);
+
+            if (value > 255) {
+                return null;
+            }
+
+            result[i] = (byte) value;
+        }
+
+        return result;
+    }
+
+    /**
+     * Check whether an address is a valid IP literal.
+     */
+    public static boolean isValidLiteralAddress(String ip) {
+        return parseLiteralAddress(ip) != null;
+    }
+
+    /**
+     * Compare complete IP addresses.
+     */
+    public static boolean isSameIp(String first, String second) {
+        byte[] firstAddress = parseLiteralAddress(first);
+        byte[] secondAddress = parseLiteralAddress(second);
+
+        return firstAddress != null
+                && secondAddress != null
+                && Arrays.equals(firstAddress, secondAddress);
+    }
+
+    /**
+     * Compare IPv6 addresses using their first 64 bits.
+     *
+     * IPv4 addresses are deliberately excluded.
+     */
+    public static boolean isSameIpv6Prefix(
+            String first,
+            String second
+    ) {
+        byte[] firstAddress = parseLiteralAddress(first);
+        byte[] secondAddress = parseLiteralAddress(second);
+
+        if (firstAddress == null || secondAddress == null) {
+            return false;
+        }
+
+        if (firstAddress.length != 16
+                || secondAddress.length != 16) {
+            return false;
+        }
+
+        // Do not infer network familiarity from local addresses.
+        if (isLocalIpv6(firstAddress)
+                || isLocalIpv6(secondAddress)) {
+            return false;
+        }
+
+        return Arrays.equals(
+                firstAddress, 0, IPV6_PREFIX_BYTES,
+                secondAddress, 0, IPV6_PREFIX_BYTES
+        );
+    }
+
+    /**
+     * Exclude link-local, multicast, unspecified and loopback
+     * IPv6 addresses from prefix-based matching.
+     */
+    private static boolean isLocalIpv6(byte[] address) {
+        try {
+            InetAddress ip = InetAddress.getByAddress(address);
+
+            return ip.isLinkLocalAddress()
+                    || ip.isLoopbackAddress()
+                    || ip.isAnyLocalAddress()
+                    || ip.isMulticastAddress();
+
+        } catch (UnknownHostException e) {
+            return true;
+        }
+    }
+
+    /**
+     * IPv4: exact address comparison.
+     * IPv6: exact address or matching /64 prefix.
+     */
+    public static boolean isSameNetwork(
+            String first,
+            String second
+    ) {
+        return isSameIp(first, second)
+                || isSameIpv6Prefix(first, second);
     }
 }

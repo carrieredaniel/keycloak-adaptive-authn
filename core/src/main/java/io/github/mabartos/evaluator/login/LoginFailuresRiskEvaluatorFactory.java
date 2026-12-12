@@ -41,7 +41,11 @@ public class LoginFailuresRiskEvaluatorFactory implements RiskEvaluatorFactory {
 
     @Override
     public String getDescription() {
-        return "Increases risk from recent LOGIN_ERROR events for the user (failure count, recency, and IP mismatch). Uses the Keycloak event store, not the brute-force counter.";
+        return "Evaluates recent LOGIN_ERROR events using "
+                + "failure count, recency and network mismatch. "
+                + "Supports exact IPv4 and IPv6 /64 comparison. "
+                + "Historical failures do not introduce persistent risk. "
+                + "Known successful IPs provide limited mitigation.";
     }
 
     @Override

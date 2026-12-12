@@ -20,7 +20,11 @@ public class LoginEventIpAddressRiskEvaluatorFactory implements RiskEvaluatorFac
 
     @Override
     public String getDescription() {
-        return "Scores whether the current IP was seen in the user's successful login history. New or rare IPs increase risk, familiar IPs can reduce it.";
+        return "Evaluates successful login IP history using "
+                + "exact IPv4 and IPv6 address matching, "
+                + "including IPv6 /64 network recognition. "
+                + "Familiar networks are weaker trust signals "
+                + "than familiar exact IP addresses.";
     }
 
     @Override

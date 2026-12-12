@@ -100,4 +100,153 @@ public class IpAddressUtilsTest {
         assertThat(ip, notNullValue());
         assertThat(ip.isLinkLocal(), is(true));
     }
+
+    @Test
+    public void testExactIpv4Match() {
+        assertThat(
+                IpAddressUtils.isSameIp(
+                        "192.168.1.1",
+                        "192.168.1.1"
+                ),
+                is(true)
+        );
+    }
+
+    @Test
+    public void testDifferentIpv4Addresses() {
+        assertThat(
+                IpAddressUtils.isSameNetwork(
+                        "192.168.1.1",
+                        "192.168.1.2"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testNormalizedIpv6Match() {
+        assertThat(
+                IpAddressUtils.isSameIp(
+                        "2001:0DB8:0000:0001:0000:0000:0000:0001",
+                        "2001:db8:0:1::1"
+                ),
+                is(true)
+        );
+    }
+
+    @Test
+    public void testSameIpv6Prefix() {
+        assertThat(
+                IpAddressUtils.isSameIpv6Prefix(
+                        "2001:db8:3413:d312:91a6:8b4f:9211:e35a",
+                        "2001:db8:3413:d312:89f5:b492:d7ad:72f7"
+                ),
+                is(true)
+        );
+    }
+
+    @Test
+    public void testDifferentIpv6Prefix() {
+        assertThat(
+                IpAddressUtils.isSameIpv6Prefix(
+                        "2001:db8:3413:d312::1",
+                        "2001:db8:3413:d313::1"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testSamePrefixButDifferentExactIp() {
+        assertThat(
+                IpAddressUtils.isSameIp(
+                        "2001:db8:3413:d312::1",
+                        "2001:db8:3413:d312::2"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testIpv4MappedIpv6Normalization() {
+        assertThat(
+                IpAddressUtils.isSameIp(
+                        "::ffff:192.168.1.1",
+                        "192.168.1.1"
+                ),
+                is(true)
+        );
+    }
+
+    @Test
+    public void testIpv4MappedIpv6DifferentAddresses() {
+        assertThat(
+                IpAddressUtils.isSameNetwork(
+                        "::ffff:192.168.1.1",
+                        "::ffff:192.168.1.2"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testIpv4IsNotIpv6Prefix() {
+        assertThat(
+                IpAddressUtils.isSameIpv6Prefix(
+                        "192.168.1.1",
+                        "192.168.1.1"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testInvalidLiteralAddress() {
+        assertThat(
+                IpAddressUtils.isValidLiteralAddress(
+                        "999.999.999.999"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testHostnameRejected() {
+        assertThat(
+                IpAddressUtils.isValidLiteralAddress(
+                        "localhost"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testNullAddressRejected() {
+        assertThat(
+                IpAddressUtils.isSameNetwork(null, null),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testLinkLocalPrefixRejected() {
+        assertThat(
+                IpAddressUtils.isSameIpv6Prefix(
+                        "fe80::1",
+                        "fe80::2"
+                ),
+                is(false)
+        );
+    }
+
+    @Test
+    public void testLoopbackPrefixRejected() {
+        assertThat(
+                IpAddressUtils.isSameIpv6Prefix(
+                        "::1",
+                        "::2"
+                ),
+                is(false)
+        );
+    }
 }
