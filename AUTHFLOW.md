@@ -30,18 +30,18 @@ addcfg(){ kc create "authentication/executions/$1/config" -r "$REALM" -f -; }
 
 
 ## Pre-conditions on the target (before starting)
-
-The extension-JARs (keycloak-adaptive-authn + keycloak-adaptive-ext-ip-api) are in providers/, server has been build and restarted. 
-The realm-niveau risk-engine config is enabled (algoritme/trust/fallback) — this is not part of the flow.
-If you're using OTP_ROLE: create this realm-rol manually via the GUI, the exact name  (without spaces!). kc get roles -r "$REALM" --fields name.
-
-Create a client kcadm-api with:
-- CLIENT AUTHORISATION: ON
-- SERVICE ACCOUNT ROLES: ON (rest => OFF)
-- Service account roles: view-realm, manage-realm, view-clients, manage-clients, view-events
-
-DISABLE the client after use
-
+# The extension-JARs (keycloak-adaptive-authn + keycloak-adaptive-ext-ip-api) are in providers/,
+# server has been build and restarted.
+# The realm-niveau risk-engine config is enabled (algoritme/trust/fallback) — this is not part of the flow.
+# If you're using OTP_ROLE: create this realm-rol manually via the GUI, the exact name  (without spaces!).
+# kc get roles -r "$REALM" --fields name.
+#
+# Create a client kcadm-api with:
+# - CLIENT AUTHORISATION: ON
+# - SERVICE ACCOUNT ROLES: ON (rest => OFF)
+# - Service account roles: view-realm, manage-realm, view-clients, manage-clients, view-events
+#
+# DISABLE the client after use
 
 ## Phase 0 — Authorisation
 
